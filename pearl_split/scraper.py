@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import json
 import requests
 from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
@@ -98,6 +100,9 @@ class BlockRewardRecord:
     block_reward_prl: float
     earned_prl: float
     status: str = ""
+    luck_text: str = ""
+    luck_pct: float | None = None
+    bonus_prl: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -115,13 +120,21 @@ class PoolDashboardData:
     avg_24h_hashrate: str = "--"
     prl_price_cny: float | None = None
     est_daily_prl: float = 0.0
+    est_daily_bonus_prl: float = 0.0
+    payout_threshold_prl: float = 5.0
     unpaid_prl: float = 0.0
     immature_prl: float = 0.0
     reward_24h_prl: float = 0.0
     total_paid_prl: float = 0.0
+    pool_luck_24h_pct: float | None = None
+    pool_luck_7d_pct: float | None = None
+    pool_luck_30d_pct: float | None = None
     workers: list[WorkerReading] = field(default_factory=list)
     payments: list[PaymentRecord] = field(default_factory=list)
     block_rewards: list[BlockRewardRecord] = field(default_factory=list)
+    hashrate_history: list[dict[str, Any]] = field(default_factory=list)
+    income_history: list[dict[str, Any]] = field(default_factory=list)
+    block_history_daily: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -163,6 +176,45 @@ def _parse_first_float(text: str, default: float = 0.0) -> float:
     return float(m.group(0)) if m else default
 
 
+def parse_earned_and_bonus(text: str) -> tuple[float, float]:
+    """Extract earned PRL (total including bonus) and optional activity bonus PRL."""
+    clean = (text or "").strip()
+    earned = _parse_first_float(clean, 0.0)
+    m_bonus = re.search(r"含\s*([0-9]+(?:\.[0-9]+)?)\s*PRL", clean, re.IGNORECASE)
+    bonus = float(m_bonus.group(1)) if m_bonus else 0.0
+    return earned, bonus
+
+
+def repair_block_reward_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """Fix cached block_reward rows previously shifted by ntminerpool's 7-column redesign."""
+    row = dict(entry)
+    status_str = str(row.get("status") or "")
+    if "PRL" in status_str:
+        luck_pct = float(row.get("block_reward_prl") or 0.0)
+        real_block_reward = float(row.get("earned_prl") or 0.0)
+        real_earned, real_bonus = parse_earned_and_bonus(status_str)
+        row["luck_pct"] = luck_pct if luck_pct > 0 else None
+        row["luck_text"] = f"{luck_pct:.2f} %" if luck_pct > 0 else ""
+        row["block_reward_prl"] = real_block_reward
+        row["earned_prl"] = real_earned
+        row["bonus_prl"] = real_bonus
+        row["status"] = "已确认"
+    else:
+        row.setdefault("luck_text", "")
+        row.setdefault("luck_pct", None)
+        row.setdefault("bonus_prl", 0.0)
+    return row
+
+
+def _table_headers(table: Any) -> list[str]:
+    return [th.get_text(" ", strip=True) for th in table.select("thead th")]
+
+
+def _is_block_reward_table(table: Any) -> bool:
+    headers_joined = " ".join(_table_headers(table))
+    return any(k in headers_joined for k in ("发现时间", "区块奖励", "幸运值"))
+
+
 def _parse_worker_rows(soup: BeautifulSoup, status: str) -> list[WorkerReading]:
     """Extract worker rows from a dashboard HTML document."""
     workers: list[WorkerReading] = []
@@ -173,7 +225,10 @@ def _parse_worker_rows(soup: BeautifulSoup, status: str) -> list[WorkerReading]:
             target_table = box.select_one("table.hTNNTI")
             break
     if target_table is None:
-        target_table = soup.select_one("table.hTNNTI")
+        for cand in soup.select("table.hTNNTI"):
+            if not _is_block_reward_table(cand):
+                target_table = cand
+                break
     if target_table is None:
         return workers
 
@@ -184,7 +239,7 @@ def _parse_worker_rows(soup: BeautifulSoup, status: str) -> list[WorkerReading]:
         if tds[0].has_attr("colspan"):
             continue
         name = tds[0].get_text(strip=True)
-        if not name:
+        if not name or re.match(r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}", name):
             continue
         shares_raw = tds[5].get_text(strip=True).replace(",", "")
         try:
@@ -220,36 +275,75 @@ def _extract_max_page(soup: BeautifulSoup) -> int:
 
 
 def _parse_block_rewards(soup: BeautifulSoup) -> list[BlockRewardRecord]:
-    """Parse the bottom '最近的区块奖励' table from the dashboard HTML."""
+    """Parse the bottom '最近的区块奖励' table (supports both 6-col legacy & 7-col redesigned)."""
     target_table = None
     for box in soup.select(".online"):
         if box.select_one(".wk_tabs"):
             continue
         h2 = box.find("h2")
-        if h2 and ("区块奖励" in h2.get_text() or "奖励" in h2.get_text()):
-            target_table = box.select_one("table.hTNNTI") or box.select_one("table")
-            if target_table is not None:
-                break
+        tb = box.select_one("table.hTNNTI") or box.select_one("table")
+        if tb is not None and ((h2 and ("区块奖励" in h2.get_text() or "奖励" in h2.get_text())) or _is_block_reward_table(tb)):
+            target_table = tb
+            break
     if target_table is None:
         return []
+
+    headers = _table_headers(target_table)
+    col_map: dict[str, int] = {}
+    for idx, h_txt in enumerate(headers):
+        if "发现时间" in h_txt or "时间" in h_txt:
+            col_map.setdefault("found_at", idx)
+        elif "高度" in h_txt:
+            col_map.setdefault("height", idx)
+        elif "难度" in h_txt:
+            col_map.setdefault("difficulty", idx)
+        elif "幸运值" in h_txt:
+            col_map.setdefault("luck", idx)
+        elif "区块奖励" in h_txt:
+            col_map.setdefault("block_reward", idx)
+        elif "您的奖励" in h_txt or "获得奖励" in h_txt:
+            col_map.setdefault("earned", idx)
+        elif "状态" in h_txt:
+            col_map.setdefault("status", idx)
 
     rows: list[BlockRewardRecord] = []
     for tr in target_table.select("tbody tr"):
         tds = tr.find_all("td")
         if len(tds) < 6 or tds[0].has_attr("colspan"):
             continue
-        found_at = tds[0].get_text(strip=True)
+
+        if col_map:
+            i_found = col_map.get("found_at", 0)
+            i_height = col_map.get("height", 1)
+            i_diff = col_map.get("difficulty", 2)
+            i_luck = col_map.get("luck")
+            has_luck = i_luck is not None and i_luck < len(tds)
+            i_br = col_map.get("block_reward", 4 if has_luck else 3)
+            i_earned = col_map.get("earned", 5 if has_luck else 4)
+            i_status = col_map.get("status", 6 if has_luck else 5)
+        else:
+            is_seven_col = len(tds) >= 7 and "%" in tds[3].get_text(" ", strip=True)
+            i_found, i_height, i_diff = 0, 1, 2
+            i_luck = 3 if is_seven_col else None
+            i_br, i_earned, i_status = (4, 5, 6) if is_seven_col else (3, 4, 5)
+
+        if max(i_found, i_height, i_diff, i_br, i_earned, i_status) >= len(tds):
+            continue
+
+        found_at = tds[i_found].get_text(strip=True)
         if not found_at:
             continue
-        height_raw = tds[1].get_text(strip=True).replace(",", "")
+        height_raw = tds[i_height].get_text(strip=True).replace(",", "")
         try:
             height = int(float(height_raw))
         except ValueError:
             height = 0
-        difficulty = tds[2].get_text(strip=True)
-        block_reward_prl = _parse_first_float(tds[3].get_text(" ", strip=True), 0.0)
-        earned_prl = _parse_first_float(tds[4].get_text(" ", strip=True), 0.0)
-        status = tds[5].get_text(" ", strip=True)
+        difficulty = tds[i_diff].get_text(strip=True)
+        luck_text = tds[i_luck].get_text(" ", strip=True) if i_luck is not None else ""
+        luck_pct = _parse_first_float(luck_text, 0.0) if luck_text and "%" in luck_text else None
+        block_reward_prl = _parse_first_float(tds[i_br].get_text(" ", strip=True), 0.0)
+        earned_prl, bonus_prl = parse_earned_and_bonus(tds[i_earned].get_text(" ", strip=True))
+        status = tds[i_status].get_text(" ", strip=True)
         rows.append(
             BlockRewardRecord(
                 found_at=found_at,
@@ -258,9 +352,81 @@ def _parse_block_rewards(soup: BeautifulSoup) -> list[BlockRewardRecord]:
                 block_reward_prl=block_reward_prl,
                 earned_prl=earned_prl,
                 status=status,
+                luck_text=luck_text,
+                luck_pct=luck_pct,
+                bonus_prl=bonus_prl,
             )
         )
     return rows
+
+
+def _parse_pool_luck_summary(soup: BeautifulSoup) -> tuple[float | None, float | None, float | None]:
+    """Parse 24h / 7d / 30d average pool luck percentages from the '历史区块统计' box."""
+    for box in soup.select(".online"):
+        txt = box.get_text(" ", strip=True)
+        if "历史区块统计" not in txt and "平均幸运值" not in txt:
+            continue
+        m24 = re.search(r"24小时\s*([0-9]+(?:\.[0-9]+)?)\s*%", txt)
+        m7 = re.search(r"7天\s*([0-9]+(?:\.[0-9]+)?)\s*%", txt)
+        m30 = re.search(r"30天\s*([0-9]+(?:\.[0-9]+)?)\s*%", txt)
+        return (
+            float(m24.group(1)) if m24 else None,
+            float(m7.group(1)) if m7 else None,
+            float(m30.group(1)) if m30 else None,
+        )
+    return None, None, None
+
+
+def _parse_embedded_charts(
+    html: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Parse embedded JS arrays (hashrate history, payout history, 30d block luck)."""
+    hash_hist: list[dict[str, Any]] = []
+    income_hist: list[dict[str, Any]] = []
+    block_hist: list[dict[str, Any]] = []
+
+    try:
+        m_ts = re.search(r"var\s+timestamps\s*=\s*(\[[^\]]*\])", html)
+        m_vals = re.search(r"var\s+rawValues\s*=\s*(\[[^\]]*\])", html)
+        if m_ts and m_vals:
+            ts_list = json.loads(m_ts.group(1))
+            val_list = json.loads(m_vals.group(1))
+            for ts, val in zip(ts_list[-120:], val_list[-120:]):
+                hash_hist.append({"ts": int(ts), "hashrate_ths": round(float(val) / 1e12, 4)})
+    except Exception:
+        hash_hist = []
+
+    try:
+        m_pts = re.search(r"var\s+payTs\s*=\s*(\[[^\]]*\])", html)
+        m_praw = re.search(r"var\s+payRaw\s*=\s*(\[[^\]]*\])", html)
+        if m_pts and m_praw:
+            pts_list = json.loads(m_pts.group(1))
+            praw_list = json.loads(m_praw.group(1))
+            for ts, val in zip(pts_list[-60:], praw_list[-60:]):
+                income_hist.append({"ts": int(ts), "amount_prl": round(float(val), 6)})
+    except Exception:
+        income_hist = []
+
+    try:
+        m_blk = re.search(r"var\s+blockData\s*=\s*(\[.*?\]);", html, re.DOTALL)
+        if m_blk:
+            blk_list = json.loads(m_blk.group(1))
+            for item in blk_list[-35:]:
+                if not isinstance(item, dict):
+                    continue
+                block_hist.append(
+                    {
+                        "date": int(item.get("date") or 0),
+                        "label": str(item.get("label") or ""),
+                        "effort_pct": round(float(item.get("effort") or 0.0) * 100.0, 2),
+                        "blocks": int(item.get("block") or 0) + int(item.get("solo") or 0),
+                        "orphans": int(item.get("orphan") or 0),
+                    }
+                )
+    except Exception:
+        block_hist = []
+
+    return hash_hist, income_hist, block_hist
 
 
 def parse_dashboard_html(html: str, wallet: str, fetched_at: str | None = None) -> tuple[PoolDashboardData, int]:
@@ -279,10 +445,14 @@ def parse_dashboard_html(html: str, wallet: str, fetched_at: str | None = None) 
     if m_avg:
         result.avg_24h_hashrate = m_avg.group(1).strip()
 
-    # Price badge
+    # Price badge & payout threshold
     for el in soup.select(".eth_b"):
         txt = el.get_text(" ", strip=True)
-        if "PRL 价格" in txt or "价格" in txt:
+        if "支付阈值" in txt:
+            m_thresh = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*PRL", txt)
+            if m_thresh:
+                result.payout_threshold_prl = float(m_thresh.group(1))
+        elif "PRL 价格" in txt or "价格" in txt:
             m_price = re.search(r"([0-9]+(?:\.[0-9]+)?)", txt)
             if m_price:
                 result.prl_price_cny = float(m_price.group(1))
@@ -302,9 +472,11 @@ def parse_dashboard_html(html: str, wallet: str, fetched_at: str | None = None) 
                 result.online_count = int(nums[0])
                 result.offline_count = int(nums[1])
         elif "预估每日收益" in title:
-            m_daily = re.search(r"([0-9.]+)\s*PRL", val_text)
-            if m_daily:
-                result.est_daily_prl = float(m_daily.group(1))
+            nums = re.findall(r"([0-9]+(?:\.[0-9]+)?)\s*PRL", val_text)
+            if len(nums) >= 1:
+                result.est_daily_prl = float(nums[0])
+            if len(nums) >= 2:
+                result.est_daily_bonus_prl = float(nums[1])
         elif "未支付余额" in title:
             m_unpaid = re.search(r"([0-9.]+)\s*PRL", val_text)
             if m_unpaid:
@@ -331,6 +503,14 @@ def parse_dashboard_html(html: str, wallet: str, fetched_at: str | None = None) 
 
     result.workers = _parse_worker_rows(soup, status="online")
     result.block_rewards = _parse_block_rewards(soup)
+    l24, l7, l30 = _parse_pool_luck_summary(soup)
+    result.pool_luck_24h_pct = l24
+    result.pool_luck_7d_pct = l7
+    result.pool_luck_30d_pct = l30
+    hash_h, inc_h, blk_h = _parse_embedded_charts(html)
+    result.hashrate_history = hash_h
+    result.income_history = inc_h
+    result.block_history_daily = blk_h
     max_page = _extract_max_page(soup)
     return result, max_page
 

@@ -114,7 +114,7 @@ pip install -r requirements.txt
 # 启动桌面应用
 python main.py
 
-# 运行单元测试（29 项测试，含单实例唤醒、编码安全、自定义流水线、Docker 主备等）
+# 运行单元测试（31 项测试，含新版矿池适配、单实例唤醒、编码安全、自定义流水线等）
 python -m unittest discover -s tests -v
 
 # 打包单文件 EXE（输出位于 dist\PearlSplit.exe）
@@ -169,7 +169,7 @@ Pearl-Wallet-Splitter/
 │       ├── styles.css           # 深色工业风 UI 样式、响应式卡片与抽屉/弹窗层叠样式
 │       └── app.js               # 前端交互逻辑、动态手续费模板编辑器、状态轮询与通知中心
 └── tests/
-    └── test_core.py             # 29 项单元测试（分账、离线缓存、单实例唤醒、同步码、自定义手续费、安全加固等）
+    └── test_core.py             # 31 项单元测试（分账、新版矿池适配、离线缓存、单实例唤醒、同步码、自定义手续费等）
 ```
 
 ---

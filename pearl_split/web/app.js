@@ -5,6 +5,7 @@
     workerFilter: "all",
     workerSearch: "",
     showAllRewards: false,
+    poolTrendTab: "hashrate",
     settleWorkerFilter: "all",
     selectedPaymentIndices: new Set(),
     settleDraft: null,
@@ -482,6 +483,7 @@
     renderTopbar();
     renderBanners();
     renderDashboard();
+    renderPoolTrends();
     renderBlockRewards();
     syncLocalMinerPrefs();
     renderCollectorPrefs();
@@ -755,6 +757,7 @@
       document.getElementById("stat-total-paid").textContent = "0.0000 PRL";
       document.getElementById("stat-settled-total").textContent = "￥0.00";
       document.getElementById("dashboard-round-pending-bar")?.classList.add("hidden");
+      document.getElementById("dashboard-pool-trends-panel")?.classList.add("hidden");
       document.getElementById("member-live-cards").innerHTML = `<div class="empty-state">尚未添加奈特矿池钱包，完成首次配置向导后即可实时显示成员份额</div>`;
       document.getElementById("workers-tbody").innerHTML = `<tr><td colspan="10" class="empty-state">尚未添加矿池钱包，点击上方「打开首次配置向导」开始使用</td></tr>`;
       return;
@@ -776,13 +779,16 @@
     document.getElementById("stat-prl-price").textContent =
       ov.prl_price_cny != null ? `￥${Number(ov.prl_price_cny).toFixed(2)}` : "--";
     const estDailyPrl = Number(ov.est_daily_prl || 0);
+    const estDailyBonus = Number(ov.est_daily_bonus_prl || 0);
+    const estDailyTotal = estDailyPrl + estDailyBonus;
     const rew24hPrl = Number(ov.reward_24h_prl || 0);
     const dailyEl = document.getElementById("stat-daily-yield");
     if (dailyEl) {
       if (estDailyPrl > 0 || rew24hPrl > 0) {
-        const dailyCny = prlPrice > 0 && estDailyPrl > 0 ? ` (≈￥${fmtMoney(estDailyPrl * prlPrice)})` : "";
+        const dailyCny = prlPrice > 0 && estDailyTotal > 0 ? ` (≈￥${fmtMoney(estDailyTotal * prlPrice)})` : "";
         const rewCny = prlPrice > 0 && rew24hPrl > 0 ? ` (≈￥${fmtMoney(rew24hPrl * prlPrice)})` : "";
-        dailyEl.textContent = `预估日产 ${estDailyPrl.toFixed(4)} PRL${dailyCny} · 24h ${rew24hPrl.toFixed(4)} PRL${rewCny}`;
+        const bonusPart = estDailyBonus > 0 ? ` + ${estDailyBonus.toFixed(4)} 活动` : "";
+        dailyEl.textContent = `预估日产 ${estDailyPrl.toFixed(4)}${bonusPart} PRL${dailyCny} · 24h ${rew24hPrl.toFixed(4)} PRL${rewCny}`;
       } else {
         dailyEl.textContent = "预估日产: -- · 24h奖励: --";
       }
@@ -1012,17 +1018,199 @@
     });
   }
 
+  function luckToneClass(pct) {
+    if (pct == null || Number.isNaN(Number(pct))) return "";
+    const v = Number(pct);
+    if (v < 100) return "luck-good";
+    if (v <= 300) return "luck-normal";
+    return "luck-bad";
+  }
+
+  function fmtShortTs(unixSec) {
+    const d = new Date(Number(unixSec || 0) * 1000);
+    const pad = (x) => String(x).padStart(2, "0");
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function renderPoolTrends() {
+    const panel = document.getElementById("dashboard-pool-trends-panel");
+    const chartWrap = document.getElementById("pool-trend-chart-wrap");
+    const metaEl = document.getElementById("pool-trend-meta");
+    if (!panel || !chartWrap || !metaEl) return;
+
+    const aw = state.data && state.data.active_wallet;
+    const ov = (aw && aw.overview) || {};
+    const hashHist = Array.isArray(ov.hashrate_history) ? ov.hashrate_history : [];
+    const incHist = Array.isArray(ov.income_history) ? ov.income_history : [];
+    const blkHist = Array.isArray(ov.block_history_daily) ? ov.block_history_daily : [];
+    const l24 = ov.pool_luck_24h_pct;
+    const l7 = ov.pool_luck_7d_pct;
+    const l30 = ov.pool_luck_30d_pct;
+
+    const pillPairs = [
+      ["luck-pill-24h", "24h 幸运值", l24],
+      ["luck-pill-7d", "7天", l7],
+      ["luck-pill-30d", "30天", l30],
+    ];
+    for (const [id, label, val] of pillPairs) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.classList.remove("luck-good", "luck-normal", "luck-bad");
+      if (val == null) {
+        el.classList.add("hidden");
+      } else {
+        el.classList.remove("hidden");
+        el.classList.add(luckToneClass(val));
+        el.textContent = `${label}: ${Number(val).toFixed(1)}%`;
+      }
+    }
+
+    const hasAny = aw && (hashHist.length || incHist.length || blkHist.length || l24 != null || l7 != null || l30 != null);
+    panel.classList.toggle("hidden", !hasAny);
+    if (!hasAny) return;
+
+    const tab = state.poolTrendTab || "hashrate";
+    const W = 760;
+    const H = 175;
+    const padL = 44;
+    const padR = 16;
+    const padT = 14;
+    const padB = 24;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    if (tab === "hashrate") {
+      if (!hashHist.length) {
+        chartWrap.innerHTML = `<div class="empty-state" style="padding:36px 12px;">暂无矿池算力历史数据，点击右上角「立即拉取」同步新版矿池</div>`;
+        metaEl.textContent = "";
+        return;
+      }
+      const vals = hashHist.map((p) => Number(p.hashrate_ths || 0));
+      const minV = Math.min(...vals);
+      const maxV = Math.max(...vals);
+      const span = Math.max(1e-6, maxV - minV);
+      const lo = Math.max(0, minV - span * 0.12);
+      const hi = maxV + span * 0.12;
+      const ySpan = Math.max(1e-6, hi - lo);
+      const n = hashHist.length;
+      const pts = hashHist.map((p, i) => {
+        const x = n === 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW;
+        const y = padT + (1 - (Number(p.hashrate_ths || 0) - lo) / ySpan) * plotH;
+        return { x, y, ts: p.ts, v: Number(p.hashrate_ths || 0) };
+      });
+      const polyPts = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      const areaPts = `${pts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} ${polyPts} ${pts[pts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)}`;
+      const avgV = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const latestV = vals[vals.length - 1];
+      const dots = pts.map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3" fill="#10b981"><title>${escapeHtml(fmtShortTs(p.ts))} · ${p.v.toFixed(2)} TH/s</title></circle>`).join("");
+      chartWrap.innerHTML = `
+        <svg viewBox="0 0 ${W} ${H}" class="pool-trend-svg" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="poolHashGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#10b981" stop-opacity="0.34"/>
+              <stop offset="100%" stop-color="#10b981" stop-opacity="0.02"/>
+            </linearGradient>
+          </defs>
+          <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="rgba(148,163,184,0.16)" stroke-dasharray="3 3"/>
+          <line x1="${padL}" y1="${padT + plotH / 2}" x2="${W - padR}" y2="${padT + plotH / 2}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="3 3"/>
+          <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="rgba(148,163,184,0.22)"/>
+          <text x="4" y="${padT + 9}" fill="#94a3b8" font-size="10">${hi.toFixed(0)}T</text>
+          <text x="4" y="${padT + plotH + 3}" fill="#94a3b8" font-size="10">${lo.toFixed(0)}T</text>
+          <polygon points="${areaPts}" fill="url(#poolHashGrad)"/>
+          <polyline fill="none" stroke="#10b981" stroke-width="2.2" stroke-linejoin="round" points="${polyPts}"/>
+          ${dots}
+          <text x="${padL}" y="${H - 5}" fill="#64748b" font-size="10">${escapeHtml(fmtShortTs(pts[0].ts))}</text>
+          <text x="${W - padR}" y="${H - 5}" fill="#64748b" font-size="10" text-anchor="end">${escapeHtml(fmtShortTs(pts[pts.length - 1].ts))}</text>
+        </svg>`;
+      metaEl.innerHTML = `<span>最新采样: <b class="c-pri">${latestV.toFixed(2)} TH/s</b></span><span>区间均值: <b>${avgV.toFixed(2)} TH/s</b> · 峰值: <b>${maxV.toFixed(2)} TH/s</b> (${n} 个采样点)</span>`;
+      return;
+    }
+
+    if (tab === "income") {
+      if (!incHist.length) {
+        chartWrap.innerHTML = `<div class="empty-state" style="padding:36px 12px;">暂无收益历史图表数据</div>`;
+        metaEl.textContent = "";
+        return;
+      }
+      const vals = incHist.map((p) => Number(p.amount_prl || 0));
+      const maxV = Math.max(0.0001, ...vals) * 1.12;
+      const n = incHist.length;
+      const slotW = plotW / n;
+      const barW = Math.max(4, Math.min(34, slotW * 0.65));
+      const bars = incHist.map((p, i) => {
+        const v = Number(p.amount_prl || 0);
+        const h = (v / maxV) * plotH;
+        const x = padL + i * slotW + (slotW - barW) / 2;
+        const y = padT + plotH - h;
+        const d = new Date(Number(p.ts || 0) * 1000);
+        const lbl = `${d.getMonth() + 1}/${d.getDate()}`;
+        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, h).toFixed(1)}" rx="3" fill="#3b82f6"><title>${escapeHtml(fmtShortTs(p.ts))} · +${v.toFixed(6)} PRL</title></rect><text x="${(x + barW / 2).toFixed(1)}" y="${H - 5}" fill="#94a3b8" font-size="10" text-anchor="middle">${escapeHtml(lbl)}</text>`;
+      }).join("");
+      const sumPrl = vals.reduce((a, b) => a + b, 0);
+      chartWrap.innerHTML = `
+        <svg viewBox="0 0 ${W} ${H}" class="pool-trend-svg" preserveAspectRatio="none">
+          <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="rgba(148,163,184,0.16)" stroke-dasharray="3 3"/>
+          <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="rgba(148,163,184,0.22)"/>
+          <text x="4" y="${padT + 9}" fill="#94a3b8" font-size="10">${maxV.toFixed(2)}</text>
+          <text x="4" y="${padT + plotH + 3}" fill="#94a3b8" font-size="10">0</text>
+          ${bars}
+        </svg>`;
+      metaEl.innerHTML = `<span>最近 ${n} 笔矿池自动打款</span><span>累计: <b class="c-pri">${sumPrl.toFixed(6)} PRL</b> · 单笔均值: <b>${(sumPrl / n).toFixed(4)} PRL</b></span>`;
+      return;
+    }
+
+    if (!blkHist.length) {
+      chartWrap.innerHTML = `<div class="empty-state" style="padding:36px 12px;">暂无 30 天历史区块统计数据</div>`;
+      metaEl.textContent = "";
+      return;
+    }
+    const maxBlocks = Math.max(1, ...blkHist.map((b) => Number(b.blocks || 0)));
+    const maxEff = Math.max(150, ...blkHist.map((b) => Number(b.effort_pct || 0))) * 1.08;
+    const n = blkHist.length;
+    const slotW = plotW / n;
+    const barW = Math.max(4, Math.min(18, slotW * 0.62));
+    const y100 = padT + (1 - 100 / maxEff) * plotH;
+    const bars = blkHist.map((b, i) => {
+      const cnt = Number(b.blocks || 0);
+      const h = (cnt / maxBlocks) * (plotH * 0.78);
+      const x = padL + i * slotW + (slotW - barW) / 2;
+      const y = padT + plotH - h;
+      const showLbl = i === 0 || i === n - 1 || i % Math.max(1, Math.floor(n / 7)) === 0;
+      return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, h).toFixed(1)}" rx="2" fill="rgba(59,130,246,0.48)"><title>${escapeHtml(b.label)} · 出块 ${cnt} (孤块 ${Number(b.orphans || 0)}) · 幸运值 ${Number(b.effort_pct || 0).toFixed(1)}%</title></rect>${showLbl ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 5}" fill="#94a3b8" font-size="9.5" text-anchor="middle">${escapeHtml(b.label)}</text>` : ""}`;
+    }).join("");
+    const effPts = blkHist.map((b, i) => {
+      const x = padL + i * slotW + slotW / 2;
+      const y = padT + (1 - Number(b.effort_pct || 0) / maxEff) * plotH;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+    const totalBlks = blkHist.reduce((s, b) => s + Number(b.blocks || 0), 0);
+    const totalOrph = blkHist.reduce((s, b) => s + Number(b.orphans || 0), 0);
+    const avgEff = blkHist.reduce((s, b) => s + Number(b.effort_pct || 0), 0) / n;
+    chartWrap.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" class="pool-trend-svg" preserveAspectRatio="none">
+        <line x1="${padL}" y1="${y100.toFixed(1)}" x2="${W - padR}" y2="${y100.toFixed(1)}" stroke="rgba(16,185,129,0.45)" stroke-dasharray="4 3"/>
+        <text x="4" y="${y100.toFixed(1)}" fill="#10b981" font-size="9.5">100%</text>
+        <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="rgba(148,163,184,0.22)"/>
+        ${bars}
+        <polyline fill="none" stroke="#10b981" stroke-width="2" stroke-linejoin="round" points="${effPts}"/>
+      </svg>`;
+    metaEl.innerHTML = `<span>近 ${n} 天区块柱状 + 幸运值折线 (虚线为 100% 期望线)</span><span>累计出块: <b>${totalBlks}</b> (孤块 ${totalOrph}) · 区间平均幸运值: <b>${avgEff.toFixed(1)}%</b></span>`;
+  }
+
   function renderBlockRewards() {
     const ov = (state.data && state.data.active_wallet && state.data.active_wallet.overview) || {};
     const prlPrice = Number(ov.prl_price_cny || 0);
     const estDaily = Number(ov.est_daily_prl || 0);
+    const estDailyBonus = Number(ov.est_daily_bonus_prl || 0);
+    const estDailyTotal = estDaily + estDailyBonus;
     const reward24h = Number(ov.reward_24h_prl || 0);
     const rewards = Array.isArray(ov.block_rewards) ? ov.block_rewards : [];
 
     const dailyEl = document.getElementById("br-est-daily-pill");
     if (dailyEl) {
-      const cnyTxt = prlPrice > 0 && estDaily > 0 ? ` (≈￥${(estDaily * prlPrice).toFixed(2)}/天)` : "";
-      dailyEl.textContent = estDaily > 0 ? `预估日收益: ${estDaily.toFixed(4)} PRL${cnyTxt}` : "预估日收益: --";
+      const cnyTxt = prlPrice > 0 && estDailyTotal > 0 ? ` (≈￥${(estDailyTotal * prlPrice).toFixed(2)}/天)` : "";
+      const bonusTxt = estDailyBonus > 0 ? ` + ${estDailyBonus.toFixed(4)} 活动` : "";
+      dailyEl.textContent = estDaily > 0 ? `预估日收益: ${estDaily.toFixed(4)}${bonusTxt} PRL${cnyTxt}` : "预估日收益: --";
     }
     const r24El = document.getElementById("br-24h-pill");
     if (r24El) {
@@ -1031,10 +1219,12 @@
     }
 
     const totalEarned = rewards.reduce((acc, b) => acc + Number(b.earned_prl || 0), 0);
+    const totalBonus = rewards.reduce((acc, b) => acc + Number(b.bonus_prl || 0), 0);
     const totalBadge = document.getElementById("br-total-badge");
     if (totalBadge) {
       const cnySum = prlPrice > 0 && totalEarned > 0 ? ` (≈￥${(totalEarned * prlPrice).toFixed(2)})` : "";
-      totalBadge.textContent = `当前 ${rewards.length} 个区块合计: +${totalEarned.toFixed(6)} PRL${cnySum}`;
+      const bonusSum = totalBonus > 0 ? ` · 含 +${totalBonus.toFixed(6)} 活动` : "";
+      totalBadge.textContent = `当前 ${rewards.length} 个区块合计: +${totalEarned.toFixed(6)} PRL${cnySum}${bonusSum}`;
     }
 
     const toggleBtn = document.getElementById("btn-toggle-all-rewards");
@@ -1048,7 +1238,7 @@
     const tbody = document.getElementById("block-rewards-tbody");
     if (!tbody) return;
     if (!rewards.length) {
-      tbody.innerHTML = `<tr><td colspan="7" class="empty-state">暂无区块收益记录，请点击右上角「立即拉取」同步矿池页面</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-state">暂无区块收益记录，请点击右上角「立即拉取」同步矿池页面</td></tr>`;
       return;
     }
 
@@ -1056,16 +1246,21 @@
     tbody.innerHTML = visible
       .map((b) => {
         const earned = Number(b.earned_prl || 0);
+        const bonus = Number(b.bonus_prl || 0);
         const cnyStr = prlPrice > 0 ? `￥${(earned * prlPrice).toFixed(2)}` : "--";
         const isConfirmed = String(b.status || "").includes("确认") && !String(b.status || "").includes("待");
         const badgeCls = isConfirmed ? "status-online" : "status-offline";
+        const luckCls = luckToneClass(b.luck_pct);
+        const luckDisplay = b.luck_pct != null ? `${Number(b.luck_pct).toFixed(2)}%` : (b.luck_text || "--");
+        const bonusHtml = bonus > 0 ? `<div class="bonus-sub">含 +${bonus.toFixed(6)} 活动</div>` : "";
         return `
           <tr>
             <td class="mono">${escapeHtml(b.found_at)}</td>
             <td class="num mono">${fmtInt(b.height)}</td>
             <td class="num mono c-muted">${escapeHtml(b.difficulty || "--")}</td>
+            <td class="num mono ${luckCls}">${escapeHtml(luckDisplay)}</td>
             <td class="num mono">${Number(b.block_reward_prl || 0).toFixed(2)} PRL</td>
-            <td class="num mono c-pri" style="font-weight:700">+${earned.toFixed(6)} PRL</td>
+            <td class="num mono c-pri" style="font-weight:700">+${earned.toFixed(6)} PRL${bonusHtml}</td>
             <td class="num mono">${escapeHtml(cnyStr)}</td>
             <td><span class="status-badge ${badgeCls}">${escapeHtml(b.status || "已确认")}</span></td>
           </tr>
@@ -6591,7 +6786,16 @@
       }
     };
 
-    // Homepage bottom block rewards toggle
+    // Homepage pool trend tabs & bottom block rewards toggle
+    document.querySelectorAll("#pool-trend-tabs .pill").forEach((b) => {
+      b.onclick = () => {
+        state.poolTrendTab = b.dataset.ptab || "hashrate";
+        document.querySelectorAll("#pool-trend-tabs .pill").forEach((x) => {
+          x.classList.toggle("active", x === b);
+        });
+        renderPoolTrends();
+      };
+    });
     document.getElementById("btn-toggle-all-rewards").onclick = () => {
       state.showAllRewards = !state.showAllRewards;
       renderBlockRewards();

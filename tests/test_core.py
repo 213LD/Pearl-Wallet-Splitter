@@ -2177,5 +2177,139 @@ class TestSingleInstanceGuard(unittest.TestCase):
             self.assertEqual(calls, ["show", "restore", "show"])
 
 
+class TestPoolRedesignAdaptation(unittest.TestCase):
+    def test_redesigned_dashboard_7col_blocks_bonus_luck_and_charts(self) -> None:
+        from pearl_split.alert_engine import parse_online_workers_stdlib
+        from pearl_split.scraper import parse_dashboard_html
+
+        wallet_addr = DEMO_WALLET
+        html = f"""
+        <html><body>
+        <div class="emUnAR"><span>你好</span><span>0 部矿机正在挖 PRL ，实时算力 0.00 H/s ， 24小时平均算力 0.00 H/s 。</span></div>
+        <div class="eth"><div class="eth_b">支付阈值：5 <b class="blue">PRL</b></div><div class="eth_b">PRL 价格： CNY￥9.41</div></div>
+        <div class="gHXKsE"><h3>在线/离线矿机</h3><div class="iSSiSGn"><b>0/</b><b>0</b></div></div>
+        <div class="gHXKsE"><h3>预估每日收益 / 活动奖励</h3><div class="iSSiSGn"><b>5.514307 PRL</b> <b style="color:blue;">+ 0.044467 PRL</b></div></div>
+        <div class="gHXKsE"><h3>未支付余额</h3><div class="iSSiSGn"><b>5.097836 PRL (0.472921 个待成熟)</b></div></div>
+        <div class="gHXKsE"><h3>最近24小时奖励 / 已支付总额</h3><div class="iSSiSGn"><b>2.020558 PRL</b> / <b>115.537320 PRL</b></div></div>
+        <div class="online online_n">
+          <div class="Workers_b"><h2>矿机列表</h2></div>
+          <div class="wk_tabs"><a class="wk_tab active" href="/prl?back={wallet_addr}&status=online">在线矿机(0)</a><a class="wk_tab" href="/prl?back={wallet_addr}&status=offline">离线矿机(0)</a></div>
+          <table class="hTNNTI">
+            <thead><tr><th>矿机</th><th>当前有效算力</th><th>1小时平均算力</th><th>6小时平均算力</th><th>24小时平均算力</th><th>有效份额</th><th>最后上线时间</th></tr></thead>
+            <tbody><tr><td colspan="7">暂无在线矿机</td></tr></tbody>
+          </table>
+        </div>
+        <div class="online">
+          <div>历史区块统计 平均幸运值 24小时 <b>189.3%</b> 7天 <b>99.5%</b> 30天 <b>98.8%</b></div>
+        </div>
+        <div class="online online_n">
+          <div class="Workers_b"><h2>最近的区块奖励</h2></div>
+          <table class="hTNNTI">
+            <thead>
+              <tr><th>发现时间</th><th>高度</th><th>难度</th><th>幸运值<span>?<span>幸运 < 100%</span></span></th><th>区块奖励</th><th>您的奖励</th><th>状态</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>2026-12-07 03:18:35</td>
+                <td>153471</td>
+                <td>295.66 P</td>
+                <td><b>49.98 %</b></td>
+                <td>2113.97 PRL</td>
+                <td>0.123302 PRL<br/><span>含 <span>0.000978 PRL</span> 活动奖励</span></td>
+                <td><b>已确认</b></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <script>
+          var timestamps = [1796332536, 1796333856];
+          var rawValues = ["500000000000000", "600000000000000"];
+          var payTs = [1796371202];
+          var payRaw = ["5.071433"];
+          var blockData = [{{"date":1794009599,"effort":1.1384,"block":29,"solo":0,"orphan":1,"uncle":0,"label":"06-Nov"}}];
+        </script>
+        </body></html>
+        """
+
+        data, max_page = parse_dashboard_html(html, wallet=wallet_addr, fetched_at="2026-12-07 05:00:00")
+        self.assertEqual(max_page, 1)
+        self.assertEqual(data.workers, [])
+        self.assertAlmostEqual(data.payout_threshold_prl, 5.0)
+        self.assertAlmostEqual(data.prl_price_cny or 0.0, 9.41)
+        self.assertAlmostEqual(data.est_daily_prl, 5.514307)
+        self.assertAlmostEqual(data.est_daily_bonus_prl, 0.044467)
+        self.assertAlmostEqual(data.pool_luck_24h_pct or 0.0, 189.3)
+        self.assertAlmostEqual(data.pool_luck_7d_pct or 0.0, 99.5)
+        self.assertAlmostEqual(data.pool_luck_30d_pct or 0.0, 98.8)
+
+        self.assertEqual(len(data.block_rewards), 1)
+        br = data.block_rewards[0]
+        self.assertEqual(br.height, 153471)
+        self.assertAlmostEqual(br.luck_pct or 0.0, 49.98)
+        self.assertAlmostEqual(br.block_reward_prl, 2113.97)
+        self.assertAlmostEqual(br.earned_prl, 0.123302)
+        self.assertAlmostEqual(br.bonus_prl, 0.000978)
+        self.assertEqual(br.status, "已确认")
+
+        self.assertEqual([h["hashrate_ths"] for h in data.hashrate_history], [500.0, 600.0])
+        self.assertEqual([i["amount_prl"] for i in data.income_history], [5.071433])
+        self.assertEqual(data.block_history_daily[0]["effort_pct"], 113.84)
+        self.assertEqual(data.block_history_daily[0]["blocks"], 29)
+        self.assertEqual(data.block_history_daily[0]["orphans"], 1)
+
+        # Stdlib Docker standby parser must NEVER treat 7-column block rewards as workers
+        stdlib_workers, stdlib_mp = parse_online_workers_stdlib(html)
+        self.assertEqual(stdlib_workers, [])
+        self.assertEqual(stdlib_mp, 1)
+
+    def test_repair_corrupted_shifted_block_rewards(self) -> None:
+        import json
+
+        wallet_addr = DEMO_WALLET
+        with tempfile.TemporaryDirectory() as td:
+            db = Database(Path(td) / "repair.db")
+            try:
+                w = db.add_wallet(wallet_addr, alias="Demo修复钱包")
+                wid = w["id"]
+                shifted_ov = {
+                    "block_rewards": [
+                        {
+                            "found_at": "2026-12-07 03:18:35",
+                            "height": 153471,
+                            "difficulty": "295.66 P",
+                            "block_reward_prl": 49.98,
+                            "earned_prl": 2113.97,
+                            "status": "0.123302 PRL 含 0.000978 PRL 活动奖励",
+                        }
+                    ]
+                }
+                db._conn.execute(
+                    "UPDATE wallets SET last_overview_json = ? WHERE id = ?",
+                    (json.dumps(shifted_ov, ensure_ascii=False), wid),
+                )
+                db._conn.commit()
+
+                loaded = [x for x in db.list_wallets() if x["id"] == wid][0]
+                b = loaded["overview"]["block_rewards"][0]
+                self.assertAlmostEqual(b["luck_pct"], 49.98)
+                self.assertAlmostEqual(b["block_reward_prl"], 2113.97)
+                self.assertAlmostEqual(b["earned_prl"], 0.123302)
+                self.assertAlmostEqual(b["bonus_prl"], 0.000978)
+                self.assertEqual(b["status"], "已确认")
+
+                # Subsequent save_pool_fetch persists the repaired entry back to SQLite
+                db.save_pool_fetch(
+                    wid,
+                    PoolDashboardData(wallet=wallet_addr, fetched_at="2026-12-07 05:10:00"),
+                )
+                raw = db._conn.execute("SELECT last_overview_json FROM wallets WHERE id = ?", (wid,)).fetchone()[0]
+                persisted = json.loads(raw)["block_rewards"][0]
+                self.assertAlmostEqual(persisted["block_reward_prl"], 2113.97)
+                self.assertAlmostEqual(persisted["earned_prl"], 0.123302)
+                self.assertEqual(persisted["status"], "已确认")
+            finally:
+                db.close()
+
+
 if __name__ == "__main__":
     unittest.main()

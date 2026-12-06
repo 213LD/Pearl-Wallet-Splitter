@@ -410,6 +410,10 @@ class _PoolOnlineHTMLParser(HTMLParser):
         self._table_depth = 0
         self._in_target_table = False
         self._target_table_done = False
+        self._skip_current_table = False
+        self._in_th = False
+        self._current_th_parts: list[str] = []
+        self._current_table_headers: list[str] = []
         self._in_tbody = False
         self._in_tr = False
         self._in_td = False
@@ -439,12 +443,20 @@ class _PoolOnlineHTMLParser(HTMLParser):
                 self.saw_pool_structure = True
             if self._table_depth == 0 and "hTNNTI" in cls_tokens and not self._target_table_done:
                 self._in_target_table = True
+                self._skip_current_table = False
+                self._current_table_headers = []
             self._table_depth += 1
 
         elif self._in_target_table:
-            if tag == "tbody":
+            if tag == "th":
+                self._in_th = True
+                self._current_th_parts = []
+            elif tag == "tbody":
+                hdr_str = " ".join(self._current_table_headers)
+                if any(k in hdr_str for k in ("发现时间", "区块奖励", "幸运值")):
+                    self._skip_current_table = True
                 self._in_tbody = True
-            elif tag == "tr" and self._in_tbody:
+            elif tag == "tr" and self._in_tbody and not self._skip_current_table:
                 self._in_tr = True
                 self._td_has_colspan = False
                 self._current_row_cells = []
@@ -460,10 +472,17 @@ class _PoolOnlineHTMLParser(HTMLParser):
                 self._table_depth -= 1
             if self._table_depth == 0 and self._in_target_table:
                 self._in_target_table = False
-                self._target_table_done = True
+                if not self._skip_current_table:
+                    self._target_table_done = True
+                self._skip_current_table = False
                 self._in_tbody = False
         elif self._in_target_table:
-            if tag == "tbody":
+            if tag == "th" and self._in_th:
+                self._in_th = False
+                th_txt = " ".join("".join(self._current_th_parts).split()).strip()
+                if th_txt:
+                    self._current_table_headers.append(th_txt)
+            elif tag == "tbody":
                 self._in_tbody = False
             elif tag == "td" and self._in_td:
                 self._in_td = False
@@ -472,9 +491,9 @@ class _PoolOnlineHTMLParser(HTMLParser):
             elif tag == "tr" and self._in_tr:
                 self._in_tr = False
                 cells = self._current_row_cells
-                if not self._td_has_colspan and len(cells) >= 7:
+                if not self._td_has_colspan and not self._skip_current_table and len(cells) >= 7:
                     name = cells[0].strip()
-                    if name:
+                    if name and not re.match(r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}", name):
                         shares_raw = cells[5].replace(",", "").strip()
                         try:
                             shares = int(float(shares_raw))
@@ -495,6 +514,8 @@ class _PoolOnlineHTMLParser(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._in_td:
             self._current_td_parts.append(data)
+        elif self._in_th:
+            self._current_th_parts.append(data)
 
 
 def parse_online_workers_stdlib(html: str) -> tuple[list[dict[str, Any]], int]:

@@ -67,7 +67,7 @@
           <span class="dot dot-ok"></span>
           <span>后台自动缓存中</span>
         </div>
-        <div class="version-text">v1.0.1 · 仅适用奈特矿池 (ntminerpool)</div>
+        <div class="version-text">v1.0.2 · 仅适用奈特矿池 (ntminerpool)</div>
       </div>
     </aside>
 
@@ -392,6 +392,30 @@
             </div>
           </div>
 
+          <!-- Pool Hashrate / Income / 30d Block Luck Trends -->
+          <div class="panel" id="dashboard-pool-trends-panel">
+            <div class="panel-header">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <h2>📈 矿池算力趋势 &amp; 历史区块幸运值</h2>
+                  <span id="luck-pill-24h" class="luck-pill hidden" title="幸运值 = 实际消耗份额 / 理论期望份额；&lt;100% 幸运 / 100%~300% 正常 / &gt;300% 不幸运">24h 幸运值: --</span>
+                  <span id="luck-pill-7d" class="luck-pill hidden" title="幸运值 = 实际消耗份额 / 理论期望份额；&lt;100% 幸运 / 100%~300% 正常 / &gt;300% 不幸运">7天: --</span>
+                  <span id="luck-pill-30d" class="luck-pill hidden" title="幸运值 = 实际消耗份额 / 理论期望份额；&lt;100% 幸运 / 100%~300% 正常 / &gt;300% 不幸运">30天: --</span>
+                </div>
+                <p class="panel-desc">同步自新版 ntminerpool 矿池图表（幸运值 &lt;100% 表示找块快于理论期望）</p>
+              </div>
+              <div class="panel-actions">
+                <div class="filter-pills" id="pool-trend-tabs">
+                  <button type="button" class="pill active" data-ptab="hashrate">算力历史</button>
+                  <button type="button" class="pill" data-ptab="income">收益历史</button>
+                  <button type="button" class="pill" data-ptab="blocks">30天出块 &amp; 幸运值</button>
+                </div>
+              </div>
+            </div>
+            <div id="pool-trend-chart-wrap" class="pool-trend-wrap"></div>
+            <div id="pool-trend-meta" class="pool-trend-meta"></div>
+          </div>
+
           <!-- Pool Recent Block Rewards Data (Bottom of Homepage) -->
           <div class="panel" id="dashboard-block-rewards-panel">
             <div class="panel-header">
@@ -415,8 +439,9 @@
                     <th>找到时间</th>
                     <th class="num">区块高度</th>
                     <th class="num">全网难度</th>
+                    <th class="num" title="幸运值 = 实际消耗份额 / 理论期望份额；越低越快出块">幸运值</th>
                     <th class="num">区块奖励</th>
-                    <th class="num">获得奖励</th>
+                    <th class="num">获得奖励 (含活动)</th>
                     <th class="num">折合估值 (CNY)</th>
                     <th>状态</th>
                   </tr>

@@ -25,7 +25,12 @@ from .calculator import (
     normalize_wallet_type,
     summarize_fees_and_rates,
 )
-from .scraper import PoolDashboardData, extract_wallet_address, parse_hashrate_ths
+from .scraper import (
+    PoolDashboardData,
+    extract_wallet_address,
+    parse_hashrate_ths,
+    repair_block_reward_entry,
+)
 
 DEFAULT_SETTINGS = {
     "auto_poll_enabled": "1",
@@ -343,6 +348,12 @@ class Database:
                 if d.get("last_overview_json"):
                     try:
                         overview = json.loads(d["last_overview_json"])
+                        if isinstance(overview.get("block_rewards"), list):
+                            overview["block_rewards"] = [
+                                repair_block_reward_entry(b)
+                                for b in overview["block_rewards"]
+                                if isinstance(b, dict)
+                            ]
                     except json.JSONDecodeError:
                         overview = {}
                 d["overview"] = overview
@@ -584,7 +595,9 @@ class Database:
             ).fetchone()
             prev_payments: list[dict[str, Any]] = []
             prev_rewards: list[dict[str, Any]] = []
+            prev_ov: dict[str, Any] = {}
             prev_est_daily: float = 0.0
+            prev_est_daily_bonus: float = 0.0
             if prev_ov_row and prev_ov_row["last_overview_json"]:
                 try:
                     prev_ov = json.loads(prev_ov_row["last_overview_json"])
@@ -593,7 +606,9 @@ class Database:
                     if isinstance(prev_ov.get("block_rewards"), list):
                         prev_rewards = prev_ov["block_rewards"]
                     prev_est_daily = float(prev_ov.get("est_daily_prl") or 0.0)
+                    prev_est_daily_bonus = float(prev_ov.get("est_daily_bonus_prl") or 0.0)
                 except (json.JSONDecodeError, TypeError, ValueError):
+                    prev_ov = {}
                     prev_payments = []
                     prev_rewards = []
 
@@ -618,8 +633,9 @@ class Database:
             for b_dict in prev_rewards:
                 if not isinstance(b_dict, dict):
                     continue
-                key = f"{b_dict.get('height')}_{b_dict.get('found_at')}"
-                merged_rewards_map[key] = b_dict
+                cleaned_b = repair_block_reward_entry(b_dict)
+                key = f"{cleaned_b.get('height')}_{cleaned_b.get('found_at')}"
+                merged_rewards_map[key] = cleaned_b
             for b in data.block_rewards:
                 b_dict = b.to_dict()
                 key = f"{b_dict.get('height')}_{b_dict.get('found_at')}"
@@ -638,10 +654,18 @@ class Database:
                 "avg_24h_hashrate": data.avg_24h_hashrate,
                 "prl_price_cny": data.prl_price_cny,
                 "est_daily_prl": data.est_daily_prl if data.est_daily_prl > 0 else prev_est_daily,
+                "est_daily_bonus_prl": data.est_daily_bonus_prl if data.est_daily_prl > 0 else prev_est_daily_bonus,
+                "payout_threshold_prl": data.payout_threshold_prl if data.payout_threshold_prl > 0 else float(prev_ov.get("payout_threshold_prl") or 5.0),
                 "unpaid_prl": data.unpaid_prl,
                 "immature_prl": data.immature_prl,
                 "reward_24h_prl": data.reward_24h_prl,
                 "total_paid_prl": data.total_paid_prl,
+                "pool_luck_24h_pct": data.pool_luck_24h_pct if data.pool_luck_24h_pct is not None else prev_ov.get("pool_luck_24h_pct"),
+                "pool_luck_7d_pct": data.pool_luck_7d_pct if data.pool_luck_7d_pct is not None else prev_ov.get("pool_luck_7d_pct"),
+                "pool_luck_30d_pct": data.pool_luck_30d_pct if data.pool_luck_30d_pct is not None else prev_ov.get("pool_luck_30d_pct"),
+                "hashrate_history": data.hashrate_history if data.hashrate_history else (prev_ov.get("hashrate_history") or []),
+                "income_history": data.income_history if data.income_history else (prev_ov.get("income_history") or []),
+                "block_history_daily": data.block_history_daily if data.block_history_daily else (prev_ov.get("block_history_daily") or []),
                 "payments": merged_payments,
                 "block_rewards": merged_rewards,
             }
