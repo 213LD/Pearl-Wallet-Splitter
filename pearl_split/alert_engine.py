@@ -21,7 +21,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None  # type: ignore[assignment]
 
-POOL_BASE_URL = "https://www.ntminerpool.com"
+POOL_BASE_URL = "https://ntminer.vip"
 _CN_TZ_ALIASES = {"Asia/Shanghai", "Asia/Chongqing", "Asia/Hong_Kong", "Asia/Taipei"}
 
 DEFAULT_USER_AGENT = (

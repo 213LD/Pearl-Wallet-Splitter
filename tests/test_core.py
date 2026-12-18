@@ -87,13 +87,13 @@ SAMPLE_PAYMENTS_HTML = """
 class TestScraperParsing(unittest.TestCase):
     def test_extract_wallet_address(self) -> None:
         raw = DEMO_WALLET
-        url = f"https://www.ntminerpool.com/prl/index?back={raw}"
+        url = f"https://ntminer.vip/prl/index?back={raw}"
         self.assertEqual(extract_wallet_address(raw), raw)
         self.assertEqual(extract_wallet_address(url), raw)
         with self.assertRaises(ValueError):
             extract_wallet_address("")
         with self.assertRaises(ValueError):
-            extract_wallet_address("https://www.ntminerpool.com/prl/index")
+            extract_wallet_address("https://ntminer.vip/prl/index")
 
     def test_parse_dashboard_and_payments(self) -> None:
         addr = DEMO_WALLET
@@ -115,6 +115,65 @@ class TestScraperParsing(unittest.TestCase):
         self.assertEqual(pays[0].paid_at, "2026-11-15 00:00:01")
         self.assertAlmostEqual(pays[0].amount_prl, 5.544981)
         self.assertEqual(pays[0].tx_hash, "abc123")
+
+
+class TestPoolDomain(unittest.TestCase):
+    """The pool moved from www.ntminerpool.com (now unreachable) to ntminer.vip."""
+
+    NEW_ORIGIN = "https://ntminer.vip/"
+
+    def test_desktop_scraper_requests_new_domain(self) -> None:
+        from unittest.mock import patch
+
+        requested: list[str] = []
+
+        def fake_get(_self: PoolScraper, url: str) -> str:
+            requested.append(url)
+            return SAMPLE_DASHBOARD_HTML
+
+        with patch.object(PoolScraper, "_get", fake_get):
+            PoolScraper().fetch_dashboard(DEMO_WALLET, include_payments=True)
+
+        self.assertEqual(len(requested), 2)  # dashboard page 1 + payments
+        for url in requested:
+            self.assertTrue(url.startswith(self.NEW_ORIGIN), url)
+
+    def test_stdlib_alert_fetcher_requests_new_domain(self) -> None:
+        from unittest.mock import patch
+
+        from pearl_split import alert_engine
+
+        requested: list[str] = []
+
+        def fake_http_get_text(url: str, timeout: int = 15) -> str:
+            requested.append(url)
+            return SAMPLE_DASHBOARD_HTML
+
+        with patch.object(alert_engine, "_http_get_text", fake_http_get_text):
+            result = alert_engine.fetch_online_workers_stdlib(DEMO_WALLET)
+
+        self.assertEqual(len(result["workers"]), 4)
+        self.assertTrue(requested)
+        for url in requested:
+            self.assertTrue(url.startswith(self.NEW_ORIGIN), url)
+
+    def test_new_ssl_stratum_node_is_parsed(self) -> None:
+        from pearl_split.srb_parser import parse_srb_cmdline
+
+        ssl_pool = "stratum+ssl://prl.ntpoolnode.com:14439"
+        parser = SrbTelemetryParser()
+        parser.feed_line(f"[2026-12-18 16:00:01] Algorithm: pearlhash | Connected to pool: {ssl_pool}")
+        self.assertEqual(parser.get_report()["pool_url"], ssl_pool)
+        info = parse_srb_cmdline(
+            f"SRBMiner-MULTI.exe --algorithm pearlhash --pool {ssl_pool} --wallet prl1test --worker w1"
+        )
+        self.assertEqual(info["pool"], ssl_pool)
+
+    def test_ui_has_no_links_to_old_pool_domain(self) -> None:
+        web_dir = Path(__file__).resolve().parents[1] / "pearl_split" / "web"
+        for name in ("app.js", "index.html"):
+            text = (web_dir / name).read_text(encoding="utf-8")
+            self.assertFalse("www.ntminerpool.com" in text, f"{name} still links to the old pool domain")
 
 
 class TestCalculator(unittest.TestCase):
@@ -205,7 +264,7 @@ class TestPublicOnboardingAndSecurity(unittest.TestCase):
                 # Complete onboarding wizard with ntminerpool URL, members & multi_hop preset
                 res = api.complete_onboarding(
                     {
-                        "address_or_url": f"https://www.ntminerpool.com/prl/index?back={DEMO_WALLET}",
+                        "address_or_url": f"https://ntminer.vip/prl/index?back={DEMO_WALLET}",
                         "alias": "Demo主钱包",
                         "notes": "首次向导创建",
                         "wallet_type": "official",
@@ -577,7 +636,7 @@ class TestDatabaseOfflineAndSettlementFlow(unittest.TestCase):
         parser = SrbTelemetryParser()
         sample_lines = [
             "[2026-11-15 16:00:00] SRBMiner-MULTI v2.6.8",
-            "[2026-11-15 16:00:01] Algorithm: pearlhash | Connected to pool: stratum+tcp://pool.ntminerpool.com:3333",
+            "[2026-11-15 16:00:01] Algorithm: pearlhash | Connected to pool: stratum+tcp://prl.ntpoolnode.com:13339",
             "[2026-11-15 16:00:02] Worker: alice_rig2",
             "\x1b[36m[2026-11-15 16:00:10] GPU0 [RTX 4070]: 120.00 TH/s t=58C f=60% p=180W | GPU1 [RTX 4060]: 80.00 TH/s t=55C f=50% p=120W | Total: 200.00 TH/s\x1b[0m",
             "[2026-11-15 16:00:15] Share accepted (42ms) GPU0",
@@ -608,7 +667,7 @@ class TestDatabaseOfflineAndSettlementFlow(unittest.TestCase):
             original_bytes = (
                 b"@echo off\r\n"
                 b'start "miner" %~dp0SRBMiner-MULTI.exe --algorithm pearlhash '
-                b"--pool stratum+tcp://pool.ntminerpool.com:3333 --wallet prl1test --worker alice_main\r\n"
+                b"--pool stratum+tcp://prl.ntpoolnode.com:13339 --wallet prl1test --worker alice_main\r\n"
                 b"pause\r\n"
             )
             bat_path.write_bytes(original_bytes)
@@ -1093,7 +1152,7 @@ class TestDatabaseOfflineAndSettlementFlow(unittest.TestCase):
                 "@echo off\r\n"
                 "set GPU_FORCE_64BIT_PTR=1\r\n"
                 ":loop\r\n"
-                "SRBMiner-MULTI.exe --algorithm pearlhash --pool stratum+tcp://pool.ntminerpool.com:3333 "
+                "SRBMiner-MULTI.exe --algorithm pearlhash --pool stratum+tcp://prl.ntpoolnode.com:13339 "
                 "--wallet prl1wallet --worker alice01 --disable-cpu --api-enable --api-port 21555 "
                 "--gpu-cclock0 2450 --gpu-moffset0 1000\r\n"
                 "goto loop\r\n",
@@ -1101,7 +1160,7 @@ class TestDatabaseOfflineAndSettlementFlow(unittest.TestCase):
             )
             parsed = extract_bat_config(orig_bat)
             self.assertEqual(parsed["algorithm"], "pearlhash")
-            self.assertEqual(parsed["pool"], "stratum+tcp://pool.ntminerpool.com:3333")
+            self.assertEqual(parsed["pool"], "stratum+tcp://prl.ntpoolnode.com:13339")
             self.assertEqual(parsed["wallet"], "prl1wallet")
             self.assertEqual(parsed["worker"], "alice01")
             self.assertTrue(parsed["disable_cpu"])

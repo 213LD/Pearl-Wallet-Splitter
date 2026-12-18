@@ -2,13 +2,13 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Docker-0ea5e9)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab)
-![Pool](https://img.shields.io/badge/Pool-ntminerpool.com%20(PRL)%20Only-10b981)
+![Pool](https://img.shields.io/badge/Pool-ntminer.vip%20(PRL)%20Only-10b981)
 ![License](https://img.shields.io/badge/License-MIT-f59e0b)
 
 面向多人合伙合挖 **Pearl (PRL)** 的桌面端自动化分账、掉线推送与内核运维工具。支持**本地离线份额缓存防丢、完全自定义提现手续费流水线、微信掉线告警 + 远程配对码推送、群晖 NAS / Linux Docker 主备热切换**，以及 **SRBMiner-Multi 内核一键更新与 `.bat` 生成**。
 
 > [!IMPORTANT]
-> **适用范围说明：本工具仅适用于奈特矿池（[ntminerpool.com](https://www.ntminerpool.com)）Pearl (PRL) 算力池。**
+> **适用范围说明：本工具仅适用于奈特矿池（[ntminer.vip](https://ntminer.vip)）Pearl (PRL) 算力池。**
 > 页面解析器与支付流水采集均针对奈特矿池 HTML 结构与接口定制，不支持其他矿池或其他币种。
 
 ---
@@ -83,7 +83,7 @@
 
 ```mermaid
 flowchart LR
-    Pool["奈特矿池 (ntminerpool.com)"] -->|"定时轮询算力 / 支付记录"| Desktop["Windows 桌面端 (PyWebView + SQLite)"]
+    Pool["奈特矿池 (ntminer.vip)"] -->|"定时轮询算力 / 支付记录"| Desktop["Windows 桌面端 (PyWebView + SQLite)"]
     Desktop -->|"在线时发送租约心跳并同步配置"| NAS["群晖 NAS / Linux Docker 容器 (pearl_collector_server)"]
     NAS -->|"桌面端离线超时后自动接管轮询"| Pool
     Desktop -->|"触发掉线 / 恢复 / 超时告警"| WeChat["PushPlus / WxPusher 微信推送"]
@@ -154,7 +154,7 @@ Pearl-Wallet-Splitter/
 │   ├── api.py                   # PyWebView JS-Python 通信桥接层（DesktopApi 所有前端接口）
 │   ├── db.py                    # SQLite 数据持久化、多钱包/成员/结算台账、流水线模板、同步码与告警状态机
 │   ├── calculator.py            # 增量份额分账算法（精确分币无误差）、自定义手续费汇总、多币种残余追踪
-│   ├── scraper.py               # 奈特矿池（ntminerpool.com）HTML 抓取解析器与重试会话
+│   ├── scraper.py               # 奈特矿池（ntminer.vip）HTML 抓取解析器与重试会话
 │   ├── poller.py                # 后台定时轮询引擎、退避重试、桌面掉线检测与群晖主备租约同步
 │   ├── alert_engine.py          # 零第三方依赖微信告警推送（PushPlus / WxPusher）与 stdlib 矿池解析器
 │   ├── kernel_manager.py        # SRBMiner-Multi GitHub 更新检查、安全 ZIP 提取覆盖、中文文件名编码修复与 .bat 生成
@@ -176,7 +176,7 @@ Pearl-Wallet-Splitter/
 
 ## 注意事项与隐私安全说明
 
-1. **单矿池限制**：本项目强绑定 **奈特矿池（ntminerpool.com）PRL 页面格式**。如果矿池未来大幅改版前端 DOM 结构，需同步更新 `pearl_split/scraper.py` 与 `pearl_split/alert_engine.py`。
+1. **单矿池限制**：本项目强绑定 **奈特矿池（ntminer.vip）PRL 页面格式**。如果矿池未来大幅改版前端 DOM 结构，需同步更新 `pearl_split/scraper.py` 与 `pearl_split/alert_engine.py`。
 2. **离线份额与基线校准**：若合挖某台矿机在两次结算中间长时间掉线且未能被桌面端轮询捕获，可在结算页面使用「手动补充离线矿机」或「手工修改份额」修正后再执行分账。
 3. **远控密码与 Token 安全**：
    - 在「掉线告警」页面中，「告警消息附带远控固定密码明文」**默认关闭**，建议优先仅推送设备配对码，确保敏感密码不会进入第三方推送消息体；

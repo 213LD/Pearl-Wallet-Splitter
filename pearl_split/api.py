@@ -437,7 +437,7 @@ class DesktopApi:
         src = payload if isinstance(payload, dict) else {}
         addr = str(src.get("address_or_url") or src.get("address") or "").strip()
         if not addr:
-            raise ValueError("请输入奈特矿池 (ntminerpool.com) 钱包地址或 Dashboard 链接")
+            raise ValueError("请输入奈特矿池 (ntminer.vip) 钱包地址或 Dashboard 链接")
         alias = str(src.get("alias") or "").strip() or "主钱包"
         notes = str(src.get("notes") or "").strip()
         wtype = str(src.get("wallet_type") or "official").strip()

@@ -605,7 +605,7 @@
         if (isFetching) {
           connBadge.className = "conn-badge conn-syncing";
           connText.textContent = "正在连接矿池...";
-          connBadge.title = "正在从 ntminerpool.com 拉取最新矿机与份额数据";
+          connBadge.title = "正在从 ntminer.vip 拉取最新矿机与份额数据";
         } else if (hasConnError) {
           connBadge.className = "conn-badge conn-error";
           connText.textContent = "矿池连接失败";
@@ -613,7 +613,7 @@
         } else if (active_wallet.last_fetched_at) {
           connBadge.className = "conn-badge conn-ok";
           connText.textContent = "矿池连接正常";
-          connBadge.title = `与 ntminerpool.com 通信正常（最近成功：${active_wallet.last_fetched_at}）`;
+          connBadge.title = `与 ntminer.vip 通信正常（最近成功：${active_wallet.last_fetched_at}）`;
         } else {
           connBadge.className = "conn-badge conn-idle";
           connText.textContent = "尚未连接";
@@ -4022,7 +4022,7 @@
       `
         <div class="form-field">
           <label>奈特矿池 Dashboard 链接或 PRL 钱包地址 <span class="req">*</span></label>
-          <input id="m-wallet-input" class="input" placeholder="粘贴 https://www.ntminerpool.com/prl/index?back=prl1... 或 prl1..." />
+          <input id="m-wallet-input" class="input" placeholder="粘贴 https://ntminer.vip/prl/index?back=prl1... 或 prl1..." />
         </div>
         <div class="form-field">
           <label>钱包别名（方便切换识别）</label>
@@ -6328,7 +6328,7 @@
     };
     document.getElementById("btn-open-pool-url").onclick = () => {
       const addr = state.data?.active_wallet?.address;
-      if (addr) api().open_url(`https://www.ntminerpool.com/prl/index?back=${addr}`);
+      if (addr) api().open_url(`https://ntminer.vip/prl/index?back=${addr}`);
     };
     document.getElementById("btn-copy-address").onclick = () => {
       const addr = state.data?.active_wallet?.address;
@@ -6651,7 +6651,7 @@
     document.getElementById("btn-ob-submit").onclick = async () => {
       const addr = document.getElementById("ob-wallet-addr")?.value?.trim() || "";
       if (!addr) {
-        return toast("请输入奈特矿池 (ntminerpool.com) 钱包地址或链接", "warn");
+        return toast("请输入奈特矿池 (ntminer.vip) 钱包地址或链接", "warn");
       }
       const btn = document.getElementById("btn-ob-submit");
       if (btn) btn.disabled = true;

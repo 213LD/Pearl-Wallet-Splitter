@@ -27,7 +27,7 @@ def _now_str() -> str:
 def _format_pool_error(exc: Exception) -> str:
     """Convert raw requests/network exceptions into clear Chinese diagnostics."""
     if isinstance(exc, requests.exceptions.Timeout):
-        return "连接矿池超时 (ntminerpool.com 响应超时)"
+        return "连接矿池超时 (ntminer.vip 响应超时)"
     if isinstance(exc, requests.exceptions.HTTPError):
         code = exc.response.status_code if exc.response is not None else "未知"
         return f"矿池网页返回 HTTP {code} 错误"

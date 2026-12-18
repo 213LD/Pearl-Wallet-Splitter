@@ -67,7 +67,7 @@
           <span class="dot dot-ok"></span>
           <span>后台自动缓存中</span>
         </div>
-        <div class="version-text">v1.0.2 · 仅适用奈特矿池 (ntminerpool)</div>
+        <div class="version-text">v1.0.3 · 仅适用奈特矿池 (ntminerpool)</div>
       </div>
     </aside>
 
@@ -113,7 +113,7 @@
       <div id="pool-error-banner" class="banner banner-error hidden">
         <div>
           <strong>❌ 矿池 Dashboard 页面连接失败</strong>
-          <span id="pool-error-detail">无法连接至 ntminerpool.com，当前显示本地缓存数据。</span>
+          <span id="pool-error-detail">无法连接至 ntminer.vip，当前显示本地缓存数据。</span>
         </div>
         <button class="btn btn-sm btn-danger" id="btn-retry-pool-conn">立即重试连接</button>
       </div>
@@ -143,7 +143,7 @@
           <div id="empty-wallet-cta" class="panel empty-wallet-cta hidden">
             <div class="panel-header" style="margin-bottom:0;">
               <div>
-                <h2>👋 欢迎使用 Pearl 矿池分账助手（仅适用于奈特矿池 ntminerpool.com）</h2>
+                <h2>👋 欢迎使用 Pearl 矿池分账助手（仅适用于奈特矿池 ntminer.vip）</h2>
                 <p class="panel-desc">当前尚未绑定任何 Pearl (PRL) 收款钱包地址。请运行首次配置向导绑定钱包，或导入队友发来的提现记录同步包。</p>
               </div>
               <div class="panel-actions">
@@ -1158,7 +1158,7 @@
               </div>
               <div class="form-field">
                 <label>矿池地址 (--pool)</label>
-                <input type="text" id="bat-pool" class="input" placeholder="例如 stratum+tcp://pool.ntminerpool.com:端口" />
+                <input type="text" id="bat-pool" class="input" placeholder="例如 stratum+tcp://prl.ntpoolnode.com:13339 或 stratum+ssl://prl.ntpoolnode.com:14439" />
               </div>
               <div class="form-field">
                 <label>矿工名称 (--worker)</label>
@@ -1450,9 +1450,9 @@
   <div id="onboarding-overlay" class="modal-backdrop onboarding-overlay hidden">
     <div class="modal-card onboarding-card">
       <div class="onboarding-hero">
-        <div class="onboarding-badge">⚠️ 仅适用于奈特矿池 (ntminerpool.com) · Pearl (PRL)</div>
+        <div class="onboarding-badge">⚠️ 仅适用于奈特矿池 (ntminer.vip) · Pearl (PRL)</div>
         <h2>👋 欢迎使用 Pearl 矿池收益分账助手</h2>
-        <p class="panel-desc">请先绑定你的第一个奈特矿池 (ntminerpool.com) PRL 收款钱包；支持先预设成员归属规则与你的个性化提现手续费流程（全部可随时再修改）。</p>
+        <p class="panel-desc">请先绑定你的第一个奈特矿池 (ntminer.vip) PRL 收款钱包；支持先预设成员归属规则与你的个性化提现手续费流程（全部可随时再修改）。</p>
       </div>
 
       <div class="onboarding-body">
@@ -1464,7 +1464,7 @@
           <div class="fee-fields-grid">
             <div class="form-field" style="grid-column:1 / -1;">
               <label>奈特矿池 Dashboard 链接或 PRL 地址 <span class="req">*</span></label>
-              <input type="text" id="ob-wallet-addr" class="input mono-addr" placeholder="例如 https://www.ntminerpool.com/prl/index?back=prl1... 或 prl1..." />
+              <input type="text" id="ob-wallet-addr" class="input mono-addr" placeholder="例如 https://ntminer.vip/prl/index?back=prl1... 或 prl1..." />
             </div>
             <div class="form-field">
               <label>钱包别名</label>

@@ -1,4 +1,4 @@
-"""Scraper for ntminerpool.com Pearl (PRL) dashboard and payment records."""
+"""Scraper for ntminer.vip Pearl (PRL) dashboard and payment records."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-BASE_URL = "https://www.ntminerpool.com"
+BASE_URL = "https://ntminer.vip"
 
 HASHRATE_VAL_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([KMGTP]?H/s)", re.IGNORECASE)
 HASHRATE_UNIT_TO_THS = {
