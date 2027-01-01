@@ -96,6 +96,32 @@ def compare_versions(local_ver: str, remote_ver: str) -> int | None:
     return 0
 
 
+# Per SRBMiner-Multi release notes: '--gpu-kernel' arrived in 3.9.7, pearlhash kernel 2 in 4.0.1.
+GPU_KERNEL_MIN_VERSION = "3.9.7"
+PEARLHASH_KERNEL2_MIN_VERSION = "4.0.1"
+_GPU_KERNEL_VALUE_RE = re.compile(r"[1-9]\d?(?:,[1-9]\d?)*")
+_GPU_KERNEL_ARG_RE = re.compile(r"(?<!\S)--gpu-kernel(?!\S)(?:\s+(?!-)\S+)?\s*", re.IGNORECASE)
+
+
+def gpu_kernel_support(miner_version: str) -> str:
+    """Return 'pearlhash_k2', 'param_only', 'none' or 'unknown' for an installed miner version."""
+    if compare_versions(miner_version, GPU_KERNEL_MIN_VERSION) is None:
+        return "unknown"
+    if compare_versions(miner_version, PEARLHASH_KERNEL2_MIN_VERSION) >= 0:
+        return "pearlhash_k2"
+    if compare_versions(miner_version, GPU_KERNEL_MIN_VERSION) >= 0:
+        return "param_only"
+    return "none"
+
+
+def normalize_gpu_kernel(raw: Any) -> str:
+    """Validate a '--gpu-kernel' value: one number for all GPUs, or a list in --gpu-id order."""
+    text = re.sub(r"\s*,\s*", ",", str(raw or "").strip())
+    if text and not _GPU_KERNEL_VALUE_RE.fullmatch(text):
+        raise ValueError("GPU 内核编号只能填数字，多张显卡用英文逗号分隔，例如 1,2")
+    return text
+
+
 def read_pe_file_version(exe_path: Path) -> str:
     """Safely read Windows PE FileVersion resource without launching the executable."""
     if os.name != "nt" or not exe_path.is_file():
@@ -188,6 +214,7 @@ def inspect_kernel_dir(kernel_dir: str | Path, linked_bat_path: str = "") -> dic
             "exe_modified_at": "",
             "exe_version": "",
             "version_source": "",
+            "gpu_kernel_support": "unknown",
             "meta": {},
             "bat_files": [],
             "running_processes": [],
@@ -277,6 +304,7 @@ def inspect_kernel_dir(kernel_dir: str | Path, linked_bat_path: str = "") -> dic
         "exe_modified_at": exe_mtime,
         "exe_version": exe_version,
         "version_source": version_source,
+        "gpu_kernel_support": gpu_kernel_support(exe_version),
         "meta": meta,
         "bat_files": bat_files,
         "running_processes": running_in_dir,
@@ -364,6 +392,7 @@ def extract_bat_config(bat_path: str | Path) -> dict[str, Any]:
     disable_cpu = False
     api_enable = bool(base.get("api_enable"))
     api_port = str(base.get("api_port") or 21550)
+    gpu_kernel = ""
     extra_tokens: list[str] = []
 
     if srb_line:
@@ -372,6 +401,9 @@ def extract_bat_config(bat_path: str | Path) -> dict[str, Any]:
             tokens = [t.strip('"').strip("'") for t in shlex.split(cmd_clean, posix=False)]
         except ValueError:
             tokens = [t.strip('"').strip("'") for t in cmd_clean.split()]
+
+        # Repeated '--gpu-kernel' (e.g. one per algorithm) has no single form value: leave it in extra args.
+        single_gpu_kernel = sum(t.lower() == "--gpu-kernel" for t in tokens) == 1
 
         exe_consumed = False
         i = 0
@@ -411,6 +443,9 @@ def extract_bat_config(bat_path: str | Path) -> dict[str, Any]:
             elif ltok == "--api-port" and nxt:
                 api_port = nxt
                 i += 2
+            elif ltok == "--gpu-kernel" and single_gpu_kernel and _GPU_KERNEL_VALUE_RE.fullmatch(nxt):
+                gpu_kernel = nxt
+                i += 2
             else:
                 extra_tokens.append(tok)
                 i += 1
@@ -429,6 +464,7 @@ def extract_bat_config(bat_path: str | Path) -> dict[str, Any]:
         "api_enable": api_enable,
         "api_port": api_port if api_enable else "21550",
         "log_file": log_file,
+        "gpu_kernel": gpu_kernel,
         "extra_args": _quote_join_tokens(extra_tokens),
         "preamble": "\n".join(preamble_lines),
         "has_loop": has_loop,
@@ -490,6 +526,10 @@ def render_bat_content(cfg: dict[str, Any]) -> str:
         cmd_parts.extend(["--log-file", _quote_cmd_arg(log_file)])
 
     extra_args = str(cfg.get("extra_args") or "").strip()
+    gpu_kernel = normalize_gpu_kernel(cfg.get("gpu_kernel"))
+    if gpu_kernel:
+        cmd_parts.extend(["--gpu-kernel", gpu_kernel])
+        extra_args = _GPU_KERNEL_ARG_RE.sub("", extra_args).strip()
     if extra_args:
         cmd_parts.append(extra_args)
 

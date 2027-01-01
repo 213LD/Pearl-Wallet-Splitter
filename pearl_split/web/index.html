@@ -67,7 +67,7 @@
           <span class="dot dot-ok"></span>
           <span>后台自动缓存中</span>
         </div>
-        <div class="version-text">v1.0.3 · 仅适用奈特矿池 (ntminerpool)</div>
+        <div class="version-text">v1.0.4 · 仅适用奈特矿池 (ntminerpool)</div>
       </div>
     </aside>
 
@@ -1163,6 +1163,20 @@
               <div class="form-field">
                 <label>矿工名称 (--worker)</label>
                 <input type="text" id="bat-worker" class="input" placeholder="例如 alice01 (建议带成员前缀)" />
+              </div>
+              <div class="form-field">
+                <label for="bat-gpu-kernel">GPU 挖矿内核 (--gpu-kernel)</label>
+                <select id="bat-gpu-kernel" class="input">
+                  <option value="">默认（不写参数）</option>
+                  <option value="1">内核 1</option>
+                  <option value="2">内核 2</option>
+                  <option value="custom">按显卡分别指定...</option>
+                </select>
+              </div>
+              <div class="form-field gpu-kernel-info">
+                <input type="text" id="bat-gpu-kernel-list" class="input mono-addr hidden" aria-label="各显卡内核编号" placeholder="按 --gpu-id 顺序填写，例如 1,2" />
+                <div id="bat-gpu-kernel-hint" class="setting-desc"></div>
+                <div id="bat-gpu-kernel-warn" class="setting-desc gpu-kernel-warn hidden"></div>
               </div>
               <div class="form-field" style="grid-column: span 2;">
                 <div style="display:flex;justify-content:space-between;align-items:center;">

@@ -2170,6 +2170,88 @@ class TestDatabaseOfflineAndSettlementFlow(unittest.TestCase):
             ctrl.stop()
 
 
+class TestGpuKernelSelection(unittest.TestCase):
+    """SRBMiner '--gpu-kernel': added in 3.9.7, pearlhash kernel 2 added in 4.0.1."""
+
+    BASE_CMD = "SRBMiner-MULTI.exe --algorithm pearlhash --pool prl.ntpoolnode.com:13339 --wallet prl1test"
+
+    def _extract(self, args: str) -> dict:
+        from pearl_split.kernel_manager import extract_bat_config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bat = Path(tmp) / "start.bat"
+            bat.write_text(f"@echo off\r\n{self.BASE_CMD} {args}\r\npause\r\n", encoding="utf-8")
+            return extract_bat_config(bat)
+
+    def _command_line(self, cfg: dict) -> str:
+        from pearl_split.kernel_manager import render_bat_content
+
+        return next(ln for ln in render_bat_content(cfg).splitlines() if "SRBMiner" in ln)
+
+    def test_existing_value_moves_from_extra_args_to_its_own_field(self) -> None:
+        cfg = self._extract("--gpu-kernel 1 --gpu-cclock0 2450")
+        self.assertEqual(cfg["gpu_kernel"], "1")
+        self.assertEqual(cfg["extra_args"], "--gpu-cclock0 2450")
+        self.assertEqual(self._extract("--gpu-cclock0 2450")["gpu_kernel"], "")
+
+    def test_switching_existing_bat_to_kernel_2_keeps_other_args(self) -> None:
+        cfg = self._extract("--gpu-kernel 1 --gpu-cclock0 2450")
+        cfg["gpu_kernel"] = "2"
+        line = self._command_line(cfg)
+        self.assertEqual(line.count("--gpu-kernel"), 1)
+        self.assertIn("--gpu-kernel 2", line)
+        self.assertIn("--gpu-cclock0 2450", line)
+
+    def test_default_writes_no_parameter(self) -> None:
+        self.assertNotIn("--gpu-kernel", self._command_line({"algorithm": "pearlhash", "gpu_kernel": ""}))
+
+    def test_per_gpu_list_round_trips(self) -> None:
+        cfg = self._extract("--gpu-id 0,1 --gpu-kernel 1,2")
+        self.assertEqual(cfg["gpu_kernel"], "1,2")
+        self.assertEqual(cfg["extra_args"], "--gpu-id 0,1")
+        cfg["gpu_kernel"] = " 2, 1 "
+        self.assertIn("--gpu-kernel 2,1 --gpu-id 0,1", self._command_line(cfg))
+
+    def test_selection_replaces_value_typed_in_extra_args(self) -> None:
+        line = self._command_line(
+            {"gpu_kernel": "2", "extra_args": "--gpu-id 0 --gpu-kernel 1 --gpu-kernel-foo 9 --gpu-fan 60"}
+        )
+        self.assertIn("--gpu-kernel 2 --gpu-id 0 --gpu-kernel-foo 9 --gpu-fan 60", line)
+        self.assertNotIn("--gpu-kernel 1", line)
+
+    def test_values_the_form_cannot_represent_stay_in_extra_args(self) -> None:
+        for args in ("--gpu-kernel %KERNEL%", "--gpu-kernel 1 --gpu-kernel 2"):
+            cfg = self._extract(args)
+            self.assertEqual(cfg["gpu_kernel"], "", args)
+            self.assertEqual(cfg["extra_args"], args)
+            self.assertIn(args, self._command_line(cfg))
+
+    def test_invalid_value_is_rejected(self) -> None:
+        for bad in ("fast", "1,,2", "2 & calc.exe", "-1"):
+            with self.assertRaises(ValueError, msg=bad):
+                self._command_line({"gpu_kernel": bad})
+
+    def test_support_level_follows_installed_miner_version(self) -> None:
+        from pearl_split.kernel_manager import gpu_kernel_support, inspect_kernel_dir
+
+        for version, expected in (
+            ("", "unknown"),
+            ("3.9.6", "none"),
+            ("3.9.7", "param_only"),
+            ("4.0.0", "param_only"),
+            ("4.0.1", "pearlhash_k2"),
+            ("4.1", "pearlhash_k2"),
+        ):
+            self.assertEqual(gpu_kernel_support(version), expected, version)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kdir = Path(tmp) / "SRBMiner-Multi-4-0-1"
+            kdir.mkdir()
+            (kdir / "SRBMiner-MULTI.exe").write_bytes(b"FAKE")
+            self.assertEqual(inspect_kernel_dir(kdir)["gpu_kernel_support"], "pearlhash_k2")
+        self.assertEqual(inspect_kernel_dir("")["gpu_kernel_support"], "unknown")
+
+
 class TestSingleInstanceGuard(unittest.TestCase):
     def test_single_instance_lock_wake_and_release(self) -> None:
         import os

@@ -1891,6 +1891,15 @@ input, select, textarea, code, .mono {
   gap: 10px 12px;
 }
 
+.gpu-kernel-info {
+  grid-column: span 2;
+  align-self: center;
+}
+
+.gpu-kernel-warn {
+  color: var(--amber);
+}
+
 .kernel-bat-extra-grid {
   display: grid;
   grid-template-columns: 1.3fr 1fr;

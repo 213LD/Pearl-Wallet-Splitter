@@ -5814,8 +5814,82 @@
     return `${(b / 1024 / 1024).toFixed(2)} MB`;
   }
 
+  // '--gpu-kernel' value from the form: "" (omit), "1", "2", or a per-GPU list such as "1,2".
+  function readGpuKernelChoice() {
+    const choice = document.getElementById("bat-gpu-kernel")?.value || "";
+    if (choice !== "custom") return choice;
+    return (document.getElementById("bat-gpu-kernel-list")?.value || "").trim().replace(/\s*,\s*/g, ",");
+  }
+
+  // What kernel 2 does depends on the algorithm: high power on pearlhash, low power on noid / quantus.
+  function renderGpuKernelHint() {
+    const sel = document.getElementById("bat-gpu-kernel");
+    const listEl = document.getElementById("bat-gpu-kernel-list");
+    const hintEl = document.getElementById("bat-gpu-kernel-hint");
+    const warnEl = document.getElementById("bat-gpu-kernel-warn");
+    if (!sel || !listEl || !hintEl || !warnEl) return;
+
+    const isPearl = (document.getElementById("bat-algorithm")?.value || "").trim().toLowerCase() === "pearlhash";
+    const extra = document.getElementById("bat-extra-args")?.value || "";
+    const isCustom = sel.value === "custom";
+    const value = readGpuKernelChoice();
+    const ids = value ? value.split(",") : [];
+
+    sel.querySelector('option[value="1"]').textContent = isPearl ? "内核 1 · 能效优先（省电）" : "内核 1 · 常规";
+    sel.querySelector('option[value="2"]').textContent = isPearl ? "内核 2 · 高算力 / 高功耗" : "内核 2 · 备选（效果因算法而异）";
+    listEl.classList.toggle("hidden", !isCustom);
+
+    if (isCustom) {
+      hintEl.textContent = "按 --gpu-id 的显卡顺序填写，例如附加参数里写 --gpu-id 0,1，这里填 1,2，就是 0 号卡用内核 1、1 号卡用内核 2。";
+    } else if (!sel.value) {
+      hintEl.textContent = "BAT 里不写 --gpu-kernel，由 SRBMiner 使用默认的内核 1。";
+    } else if (!isPearl) {
+      hintEl.textContent =
+        sel.value === "2"
+          ? "内核 2 的作用由算法决定（例如 noid、quantus 是低功耗内核），具体看上方的 SRBMiner 更新说明。"
+          : "SRBMiner 的常规内核。";
+    } else if (sel.value === "2") {
+      hintEl.textContent =
+        "官方数据：同频率下算力高约 14~18%，功耗也更高；实际使用中功耗涨幅可能远大于算力涨幅，建议先对比几分钟再决定。仅支持 NVIDIA 30 / 40 / 50 系，其他显卡自动退回内核 1。RTX 5090 或功耗上限压得较低的显卡会撞功耗墙降频，用内核 1 反而更快。";
+    } else {
+      hintEl.textContent = "能效（TH/W）最好、功耗最低。RTX 5090 或功耗上限压得较低的显卡建议用它。";
+    }
+
+    const warns = [];
+    const support = state.kernelInfo?.gpu_kernel_support || "unknown";
+    const ver = state.kernelInfo?.exe_version || "";
+    if (isCustom && !/^[1-9]\d?(,[1-9]\d?)*$/.test(value)) {
+      warns.push("请填写内核编号，多张显卡用英文逗号分隔，例如 1,2。");
+    } else if (value && support === "none") {
+      warns.push(`当前内核 ${ver} 没有 --gpu-kernel 参数（3.9.7 起才有），请先更新内核，或改选「默认」。`);
+    } else if (isPearl && ids.some((k) => Number(k) >= 2)) {
+      if (support === "param_only") {
+        warns.push(`当前内核 ${ver} 还没有 pearlhash 内核 2（4.0.1 起才有），请先在上方更新内核。`);
+      } else if (support === "unknown") {
+        warns.push("未识别到本地内核版本，请确认 SRBMiner 不低于 4.0.1。");
+      }
+    }
+    if (ids.length > 1) {
+      const gpuIds = extra.match(/(?:^|\s)--gpu-id\s+([\d,]+)/i);
+      const gpuCount = gpuIds ? gpuIds[1].split(",").filter(Boolean).length : 0;
+      if (!gpuCount) {
+        warns.push("分别指定时，还需要在附加参数里写上 --gpu-id，例如 --gpu-id 0,1。");
+      } else if (gpuCount !== ids.length) {
+        warns.push(`填了 ${ids.length} 个内核编号，但 --gpu-id 里是 ${gpuCount} 张显卡，数量要一致。`);
+      }
+    }
+    if (/(?:^|\s)--gpu-kernel(?=\s|$)/i.test(extra)) {
+      warns.push(
+        value ? "附加参数里也写了 --gpu-kernel，保存时以这里的选择为准。" : "附加参数里写了 --gpu-kernel，选「默认」时按附加参数执行。"
+      );
+    }
+    warnEl.textContent = warns.map((w) => `⚠ ${w}`).join(" ");
+    warnEl.classList.toggle("hidden", !warns.length);
+  }
+
   function renderKernelDirInfo(info) {
     state.kernelInfo = info || null;
+    renderGpuKernelHint();
     const dirInput = document.getElementById("kernel-dir-input");
     const badge = document.getElementById("kernel-dir-badge");
     const exeEl = document.getElementById("kernel-stat-exe");
@@ -5985,12 +6059,14 @@
       disable_cpu: Boolean(document.getElementById("bat-disable-cpu")?.checked),
       has_loop: Boolean(document.getElementById("bat-has-loop")?.checked),
       has_pause: Boolean(document.getElementById("bat-has-pause")?.checked),
+      gpu_kernel: readGpuKernelChoice(),
       extra_args: (document.getElementById("bat-extra-args")?.value || "").trim(),
       preamble: document.getElementById("bat-preamble")?.value || "",
     };
   }
 
   async function refreshBatPreview(force = false) {
+    renderGpuKernelHint();
     const manualRaw = Boolean(document.getElementById("bat-manual-raw")?.checked);
     if (manualRaw && !force) return;
     if (force && document.getElementById("bat-manual-raw")) {
@@ -6025,6 +6101,10 @@
     setVal("bat-password", cfg.password || "");
     setVal("bat-log-file", cfg.log_file || "");
     setVal("bat-api-port", cfg.api_port || "21550");
+    const gpuKernel = cfg.gpu_kernel || "";
+    const isPerGpu = !["", "1", "2"].includes(gpuKernel);
+    setVal("bat-gpu-kernel", isPerGpu ? "custom" : gpuKernel);
+    setVal("bat-gpu-kernel-list", isPerGpu ? gpuKernel : "");
     setVal("bat-extra-args", cfg.extra_args || "");
     setVal("bat-preamble", cfg.preamble || "");
     setChk("bat-disable-cpu", cfg.disable_cpu);
@@ -6032,6 +6112,7 @@
     setChk("bat-has-loop", cfg.has_loop);
     setChk("bat-has-pause", cfg.has_pause);
     setChk("bat-manual-raw", false);
+    renderGpuKernelHint();
     if (cfg.raw_content != null) {
       setVal("bat-raw-preview", cfg.raw_content);
     } else {
@@ -6229,6 +6310,9 @@
     const useRaw = Boolean(document.getElementById("bat-manual-raw")?.checked);
     const rawContent = document.getElementById("bat-raw-preview")?.value || "";
     const backupExisting = Boolean(document.getElementById("bat-backup-existing")?.checked);
+    if (!useRaw && document.getElementById("bat-gpu-kernel")?.value === "custom" && !readGpuKernelChoice()) {
+      return toast("请填写各显卡的内核编号，例如 1,2", "warn");
+    }
 
     try {
       const res = await api().save_kernel_bat({
@@ -7133,6 +7217,8 @@
       "bat-password",
       "bat-log-file",
       "bat-api-port",
+      "bat-gpu-kernel",
+      "bat-gpu-kernel-list",
       "bat-extra-args",
       "bat-preamble",
       "bat-disable-cpu",
